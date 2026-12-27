@@ -1,4 +1,4 @@
-"""Command-line management interface (comsol-ctl) for comsol-autonomous."""
+"""Command-line management interface (comsol-ctl) for comsol-mac-mcp v2.0."""
 
 from __future__ import annotations
 
@@ -10,8 +10,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .blueprints import build_blueprint
 from .discovery import discover_environment
 from .engine import LiveComsolBackend
+from .manuals import ManualSearchEngine
 from .mcp_server import build_parser as build_mcp_parser, run_server
 from .protocol import PROTOCOL_NAME, PROTOCOL_VERSION, SERVER_VERSION
 
@@ -60,11 +62,19 @@ def _client_configs(wrapper_path: str | None = None, backend: str = "live", core
 
 async def _doctor(live_probe: bool = False) -> int:
     env = discover_environment()
+    manuals = ManualSearchEngine().list_manuals()
     report: dict[str, Any] = {
         "protocol": PROTOCOL_NAME,
         "protocol_version": PROTOCOL_VERSION,
         "server_version": SERVER_VERSION,
         "environment": env,
+        "manuals_fts": {
+            "pdf_root": manuals["pdf_root"],
+            "total_modules": manuals["total_modules"],
+            "total_pdfs": manuals["total_pdfs"],
+            "indexed_count": manuals["indexed_count"],
+            "pdftotext_available": manuals["pdftotext_available"],
+        },
     }
     if live_probe:
         backend = LiveComsolBackend(default_cores=2, default_multi=True)
@@ -88,57 +98,17 @@ async def _demo_heat(out_dir: Path, cores: int = 2) -> int:
     backend = LiveComsolBackend(default_cores=cores, default_multi=True)
     name = "copper_heat_demo"
     try:
-        await backend.model_create(name, label="3D Copper Conduction Demo")
-        await backend.param_set(
-            name,
-            {"Lx": "0.1[m]", "Ly": "0.04[m]", "Lz": "0.04[m]", "T_cold": "300[K]", "T_hot": "400[K]"},
-            {"Lx": "Length", "Ly": "Width", "Lz": "Height", "T_cold": "Cold face", "T_hot": "Hot face"},
-        )
-        await backend.component_create(name, "comp1", 3, "geom1", "mesh1")
-        await backend.geometry_add(name, "comp1", "geom1", "blk1", "Block", {"size": ["Lx", "Ly", "Lz"]})
-        await backend.geometry_build(name, "comp1", "geom1")
-        await backend.material_create(
-            name,
-            "comp1",
-            "mat_cu",
-            "Copper",
-            {"thermalconductivity": "400[W/(m*K)]", "density": "8960[kg/m^3]", "heatcapacity": "385[J/(kg*K)]"},
-        )
-        await backend.physics_add(name, "comp1", "geom1", "ht", "HeatTransfer")
-        await backend.physics_feature_add(
-            name,
-            "comp1",
-            "ht",
-            "temp_cold",
-            "TemperatureBoundary",
-            2,
-            box_selection={"xmin": "-1e-6", "xmax": "1e-6", "condition": "inside"},
-            properties={"T0": "T_cold"},
-        )
-        await backend.physics_feature_add(
-            name,
-            "comp1",
-            "ht",
-            "temp_hot",
-            "TemperatureBoundary",
-            2,
-            box_selection={"xmin": "0.1-1e-6", "xmax": "0.1+1e-6", "condition": "inside"},
-            properties={"T0": "T_hot"},
-        )
-        mesh_res = await backend.mesh_build(name, "comp1", "mesh1", hauto=7)
-        await backend.study_create(name, "std1", "Stationary")
-        val_res = await backend.model_validate(name)
+        bp = await build_blueprint(backend, "heat_conduction_3d", name, overrides={"hauto": 7})
         solve_res = await backend.study_solve(name, "std1")
         eval_res = await backend.results_evaluate(name, "T", unit="K", save_csv=str(out_dir / "T_field.csv"))
-        plot_res = await backend.results_plot_export(name, str(out_dir / "T_surface.png"), expr="T", dim=3)
+        vis_res = await backend.visual_inspect(name, str(out_dir), targets=["mesh", "field"], expr="T", views=["iso"])
         mph_res = await backend.model_save(name, str(out_dir / "copper_heat_demo.mph"))
         java_res = await backend.model_save(name, str(out_dir / "copper_heat_demo.java"))
         summary = {
-            "mesh": mesh_res,
-            "validation": val_res,
+            "blueprint": bp,
             "solve": solve_res,
             "eval_T_K": eval_res,
-            "plot": plot_res,
+            "visual_qa": vis_res,
             "saved_mph": mph_res,
             "saved_java": java_res,
         }
@@ -152,16 +122,28 @@ async def _demo_heat(out_dir: Path, cores: int = 2) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="comsol-ctl", description="CLI for comsol-autonomous MCP toolkit")
+    parser = argparse.ArgumentParser(prog="comsol-ctl", description="CLI for comsol-mac-mcp v2.0")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    p_doc = sub.add_parser("doctor", help="Inspect local COMSOL, MPh, MCP, and manuals")
+    p_doc = sub.add_parser("doctor", help="Inspect local COMSOL, MPh, MCP, and official PDF manuals")
     p_doc.add_argument("--live", action="store_true", help="Also start/stop a live COMSOL server probe")
 
     p_cfg = sub.add_parser("print-mcp-config", help="Print ready-to-use client MCP configuration snippets")
     p_cfg.add_argument("--client", choices=["antigravity", "claude", "codex", "all"], default="all")
     p_cfg.add_argument("--backend", choices=["live", "mock"], default="live")
     p_cfg.add_argument("--cores", type=int, default=4)
+
+    p_idx = sub.add_parser("index-manuals", help="Index installed official COMSOL PDF manuals into SQLite FTS5")
+    p_idx.add_argument("--module", default="", help="Optional module substring filter")
+    p_idx.add_argument("--manual", default="", help="Optional filename substring filter")
+    p_idx.add_argument("--force", action="store_true", help="Re-index already indexed manuals")
+    p_idx.add_argument("--max-files", type=int, default=20, help="Maximum manuals to index in one pass")
+
+    p_srch = sub.add_parser("search-manuals", help="Search indexed official COMSOL PDF manuals (BM25)")
+    p_srch.add_argument("query", help="Search query")
+    p_srch.add_argument("--module", default="")
+    p_srch.add_argument("--manual", default="")
+    p_srch.add_argument("--max-hits", type=int, default=8)
 
     p_demo = sub.add_parser("demo-heat", help="Run a live 3D steady-state heat conduction benchmark")
     p_demo.add_argument("--out-dir", type=Path, default=Path("./demo_heat_out"))
@@ -179,6 +161,18 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"=== {k} ===\n{v}\n")
         else:
             print(cfgs[args.client])
+        return 0
+    if args.cmd == "index-manuals":
+        res = ManualSearchEngine().index_manuals(
+            module=args.module, manual=args.manual, force=args.force, max_files=args.max_files
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.cmd == "search-manuals":
+        res = ManualSearchEngine().search(
+            query=args.query, module=args.module, manual=args.manual, max_hits=args.max_hits
+        )
+        print(json.dumps(res, ensure_ascii=False, indent=2))
         return 0
     if args.cmd == "demo-heat":
         return asyncio.run(_demo_heat(out_dir=args.out_dir, cores=args.cores))

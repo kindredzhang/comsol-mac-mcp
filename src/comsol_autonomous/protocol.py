@@ -11,10 +11,10 @@ from typing import Any
 import numpy as np
 
 PROTOCOL_NAME = "comsol-simulation-mcp"
-PROTOCOL_VERSION = "1.0.0"
-SERVER_VERSION = "0.2.0"
+PROTOCOL_VERSION = "2.0.0"
+SERVER_VERSION = "0.3.0"
 
-# Standardized error taxonomy
+# Standardized error taxonomy (20 codes)
 E_BACKEND_UNAVAILABLE = "E_BACKEND_UNAVAILABLE"
 E_SESSION_NOT_STARTED = "E_SESSION_NOT_STARTED"
 E_MODEL_NOT_FOUND = "E_MODEL_NOT_FOUND"
@@ -30,6 +30,11 @@ E_JOB_NOT_FOUND = "E_JOB_NOT_FOUND"
 E_COMPILE_FAILED = "E_COMPILE_FAILED"
 E_PATH_SECURITY = "E_PATH_SECURITY"
 E_INVALID_ARGUMENT = "E_INVALID_ARGUMENT"
+E_MANUAL_INDEX_ERROR = "E_MANUAL_INDEX_ERROR"
+E_BLUEPRINT_NOT_FOUND = "E_BLUEPRINT_NOT_FOUND"
+E_CONVERGENCE_STUDY_FAILED = "E_CONVERGENCE_STUDY_FAILED"
+E_SWEEP_FAILED = "E_SWEEP_FAILED"
+E_DIFF_FAILED = "E_DIFF_FAILED"
 
 ALL_ERROR_CODES = (
     E_BACKEND_UNAVAILABLE,
@@ -47,6 +52,11 @@ ALL_ERROR_CODES = (
     E_COMPILE_FAILED,
     E_PATH_SECURITY,
     E_INVALID_ARGUMENT,
+    E_MANUAL_INDEX_ERROR,
+    E_BLUEPRINT_NOT_FOUND,
+    E_CONVERGENCE_STUDY_FAILED,
+    E_SWEEP_FAILED,
+    E_DIFF_FAILED,
 )
 
 # Forbidden reflection/OS/execution method names for comsol_api_invoke
@@ -250,7 +260,6 @@ def to_jsonable(obj: Any, max_array_items: int = 64, _depth: int = 0) -> Any:
     if isinstance(obj, bytes):
         return {"_type": "bytes", "length": len(obj)}
 
-    # Handle mph.Node without importing mph at module import time
     cls_module = type(obj).__module__
     if cls_module.startswith("mph.") and hasattr(obj, "tag") and hasattr(obj, "name"):
         try:
@@ -263,7 +272,6 @@ def to_jsonable(obj: Any, max_array_items: int = 64, _depth: int = 0) -> Any:
         except Exception:
             return str(obj)
 
-    # Handle JPype Java objects/arrays gracefully without hard JPype import
     if "jpype" in cls_module or cls_module.startswith("java.") or cls_module.startswith("com.comsol."):
         return _java_to_jsonable(obj, max_array_items=max_array_items, _depth=_depth + 1)
 
@@ -285,7 +293,6 @@ def _java_to_jsonable(obj: Any, max_array_items: int, _depth: int) -> Any:
             val = float(obj)
             return val if math.isfinite(val) else str(val)
         if isinstance(obj, jpype.JArray):
-            # Convert Java array (including multi-dimensional) to Python list
             py_items = list(obj)
             if len(py_items) > max_array_items:
                 return {
@@ -301,7 +308,6 @@ def _java_to_jsonable(obj: Any, max_array_items: int, _depth: int) -> Any:
                 to_jsonable(v, max_array_items=max_array_items, _depth=_depth + 1)
                 for v in py_items
             ]
-        # Java Iterable/Collection/Map
         jcls = str(obj.getClass().getName()) if hasattr(obj, "getClass") else type(obj).__name__
         if jcls.startswith("java.lang.String"):
             return str(obj)
@@ -321,11 +327,7 @@ def _java_to_jsonable(obj: Any, max_array_items: int, _depth: int) -> Any:
 
 
 def resolve_safe_path(path_str: str, must_exist: bool = False) -> Path:
-    """Validate and resolve a local filesystem path with optional allowlist enforcement.
-
-    When env var ``COMSOL_MCP_ALLOWED_DIRS`` is set to a colon-separated list of
-    directories, all accessed paths must resolve inside one of those roots.
-    """
+    """Validate and resolve a local filesystem path with optional allowlist enforcement."""
     if not isinstance(path_str, str) or not path_str.strip():
         raise ComsolMCPError(
             E_INVALID_ARGUMENT,
@@ -333,10 +335,7 @@ def resolve_safe_path(path_str: str, must_exist: bool = False) -> Path:
             hint="Provide an absolute path or a path relative to the server working directory.",
         )
     if "\x00" in path_str:
-        raise ComsolMCPError(
-            E_PATH_SECURITY,
-            "Path contains forbidden NUL byte.",
-        )
+        raise ComsolMCPError(E_PATH_SECURITY, "Path contains forbidden NUL byte.")
 
     resolved = Path(path_str).expanduser().resolve()
 
@@ -367,13 +366,99 @@ def resolve_safe_path(path_str: str, must_exist: bool = False) -> Path:
 
 
 def summarize_protocol_spec() -> dict[str, Any]:
-    """Return a concise machine-readable specification of the COMSOL Agent MCP protocol."""
+    """Return a concise machine-readable specification of the COMSOL Agent MCP v2.0 protocol."""
+    tool_groups = {
+        "session_and_discovery": [
+            "comsol_discover",
+            "comsol_session_start",
+            "comsol_session_attach",
+            "comsol_session_status",
+            "comsol_session_stop",
+        ],
+        "model_lifecycle": [
+            "comsol_model_create",
+            "comsol_model_load",
+            "comsol_model_list",
+            "comsol_model_save",
+            "comsol_model_remove",
+            "comsol_model_tree",
+            "comsol_model_inspect",
+        ],
+        "introspection_and_manuals": [
+            "comsol_node_schema",
+            "comsol_reference_lookup",
+            "comsol_manual_list",
+            "comsol_manual_index",
+            "comsol_manual_search",
+        ],
+        "parameters_and_definitions": [
+            "comsol_param_set",
+            "comsol_param_list",
+            "comsol_selection_create",
+            "comsol_variable_set",
+            "comsol_function_create",
+            "comsol_coupling_create",
+        ],
+        "geometry_materials_physics": [
+            "comsol_component_create",
+            "comsol_geometry_add",
+            "comsol_geometry_boolean",
+            "comsol_geometry_build",
+            "comsol_material_library",
+            "comsol_material_create",
+            "comsol_physics_add",
+            "comsol_physics_feature_add",
+            "comsol_multiphysics_add",
+        ],
+        "mesh": [
+            "comsol_mesh_build",
+            "comsol_mesh_feature_add",
+        ],
+        "study_solver_diagnostics": [
+            "comsol_study_create",
+            "comsol_solver_configure",
+            "comsol_study_solve",
+            "comsol_model_validate",
+            "comsol_study_diagnose",
+            "comsol_model_submit_batch",
+        ],
+        "postprocessing_and_visual_qa": [
+            "comsol_dataset_create",
+            "comsol_results_evaluate",
+            "comsol_results_derived_value",
+            "comsol_results_plot_export",
+            "comsol_results_export",
+            "comsol_visual_inspect",
+        ],
+        "scientific_verification": [
+            "comsol_mesh_convergence_study",
+            "comsol_parametric_sweep_batch",
+            "comsol_model_diff",
+        ],
+        "blueprints": [
+            "comsol_blueprint_list",
+            "comsol_blueprint_build",
+        ],
+        "universal_safe_api": [
+            "comsol_api_invoke",
+        ],
+        "async_batch_and_gates": [
+            "comsol_batch_compile",
+            "comsol_batch_start",
+            "comsol_batch_status",
+            "comsol_batch_log",
+            "comsol_batch_cancel",
+            "comsol_batch_list",
+            "comsol_check_csv_gate",
+        ],
+    }
     return {
         "protocol_name": PROTOCOL_NAME,
         "protocol_version": PROTOCOL_VERSION,
         "server_version": SERVER_VERSION,
         "transports": ["stdio", "streamable-http"],
         "backends": ["live", "mock"],
+        "tool_count": sum(len(v) for v in tool_groups.values()),
         "concurrency_model": {
             "jvm_thread_affinity": "single_dedicated_worker_thread",
             "executor": "ThreadPoolExecutor(max_workers=1, thread_name_prefix='comsol-jvm')",
@@ -385,58 +470,7 @@ def summarize_protocol_spec() -> dict[str, Any]:
             "error": {"ok": False, "protocol": PROTOCOL_NAME, "protocol_version": PROTOCOL_VERSION, "error": {"code": "E_*", "message": "...", "hint": "..."}},
         },
         "error_codes": list(ALL_ERROR_CODES),
-        "tool_groups": {
-            "session_and_discovery": [
-                "comsol_discover",
-                "comsol_session_start",
-                "comsol_session_attach",
-                "comsol_session_status",
-                "comsol_session_stop",
-            ],
-            "model_lifecycle": [
-                "comsol_model_create",
-                "comsol_model_load",
-                "comsol_model_list",
-                "comsol_model_save",
-                "comsol_model_remove",
-                "comsol_model_tree",
-                "comsol_model_inspect",
-            ],
-            "parameters": ["comsol_param_set", "comsol_param_list"],
-            "modeling": [
-                "comsol_component_create",
-                "comsol_geometry_add",
-                "comsol_geometry_boolean",
-                "comsol_geometry_build",
-                "comsol_material_create",
-                "comsol_physics_add",
-                "comsol_physics_feature_add",
-            ],
-            "mesh_study_validation": [
-                "comsol_mesh_build",
-                "comsol_study_create",
-                "comsol_study_solve",
-                "comsol_model_validate",
-            ],
-            "postprocessing": [
-                "comsol_results_evaluate",
-                "comsol_results_plot_export",
-                "comsol_results_export",
-            ],
-            "universal_api_and_reference": [
-                "comsol_api_invoke",
-                "comsol_reference_lookup",
-            ],
-            "async_batch_and_gates": [
-                "comsol_batch_compile",
-                "comsol_batch_start",
-                "comsol_batch_status",
-                "comsol_batch_log",
-                "comsol_batch_cancel",
-                "comsol_batch_list",
-                "comsol_check_csv_gate",
-            ],
-        },
+        "tool_groups": tool_groups,
         "resources": [
             "comsol://status",
             "comsol://models",
@@ -444,12 +478,16 @@ def summarize_protocol_spec() -> dict[str, Any]:
             "comsol://model/{name}/parameters",
             "comsol://model/{name}/problems",
             "comsol://jobs",
+            "comsol://materials",
+            "comsol://blueprints",
             "comsol://protocol/spec",
         ],
         "prompts": [
             "comsol_simulate_workflow",
             "comsol_diagnose_convergence",
             "comsol_batch_java_workflow",
+            "comsol_autonomous_research_loop",
+            "comsol_mesh_independence_workflow",
         ],
         "security_boundaries": {
             "api_invoke_root": "model.java",

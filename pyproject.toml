@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "comsol-autonomous"
-version = "0.2.0"
-description = "MCP 2.4 server & agent simulation protocol for COMSOL Multiphysics 6.x on macOS (Apple Silicon)."
+version = "0.3.0"
+description = "MCP 2.4 server & v2.0 agent simulation protocol for COMSOL Multiphysics 6.x on macOS (Apple Silicon)."
 readme = "README.md"
 license = "MIT"
 authors = [{ name = "liuli-cc" }]
@@ -20,6 +20,7 @@ keywords = [
     "multiphysics",
     "simulation",
     "mph",
+    "mesh-convergence",
 ]
 dependencies = [
     "mcp>=2.0.0",

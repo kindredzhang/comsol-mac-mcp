@@ -1,4 +1,6 @@
-# COMSOL Agent 仿真 MCP 协议规范（v1.0.0）
+# COMSOL Agent 仿真 MCP 协议规范（v1.0.0 — 历史存档）
+
+> **注意**：本规范已升级至 [v2.0.0（59 Tools · 9 Resources · 5 Prompts）](02_COMSOL_Agent_MCP协议规范_v2.0.md)。本文保留作为 v1.0 历史参考。
 
 - **协议名称**：`comsol-simulation-mcp`
 - **协议版本**：`1.0.0`
