@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "comsol-autonomous"
+version = "0.2.0"
+description = "MCP 2.4 server & agent simulation protocol for COMSOL Multiphysics 6.x on macOS (Apple Silicon)."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "liuli-cc" }]
+requires-python = ">=3.11"
+keywords = [
+    "comsol",
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "macos",
+    "apple-silicon",
+    "multiphysics",
+    "simulation",
+    "mph",
+]
+dependencies = [
+    "mcp>=2.0.0",
+    "numpy",
+    "mph",
+]
+
+[project.urls]
+Homepage = "https://github.com/liuli-cc/comsol-mac-mcp"
+Repository = "https://github.com/liuli-cc/comsol-mac-mcp"
+Issues = "https://github.com/liuli-cc/comsol-mac-mcp/issues"
+
+[project.scripts]
+comsol-ctl = "comsol_autonomous.cli:main"
+comsol-mcp = "comsol_autonomous.mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/comsol_autonomous"]

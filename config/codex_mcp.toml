@@ -1,0 +1,3 @@
+[mcp_servers.comsol]
+command = "/path/to/comsol-mac-mcp/bin/comsol-mcp"
+args = ["--transport", "stdio", "--backend", "live", "--cores", "4"]
